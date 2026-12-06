@@ -1,0 +1,10 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+
+# Cloned component repositories (managed via setup_repos.sh)
+MixerCSeg/
+MedCausalX/
+StructuralVCR/
+StructuralPrognosis/
