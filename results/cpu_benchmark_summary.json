@@ -1,0 +1,43 @@
+{
+  "cpu_tests": {
+    "MixerCSeg": {
+      "nov30": 8,
+      "dec06": 11
+    },
+    "MedCausalX": {
+      "nov30": 44,
+      "dec06": 46
+    },
+    "StructuralVCR": {
+      "nov30": 45,
+      "dec06": 53
+    },
+    "StructuralPrognosis": {
+      "nov30": 29,
+      "dec06": 35
+    }
+  },
+  "prognosis_mae_pp": {
+    "Linear": {
+      "persistence_mae_pp": 4.0,
+      "ols_mae_pp": 0.0,
+      "physics_mae_pp": 1.286
+    },
+    "Accelerating": {
+      "persistence_mae_pp": 7.84,
+      "ols_mae_pp": 3.3067,
+      "physics_mae_pp": 0.0
+    },
+    "Arrested": {
+      "persistence_mae_pp": 0.0,
+      "ols_mae_pp": 0.0,
+      "physics_mae_pp": 0.0
+    }
+  },
+  "accelerating_scenarios_day15": {
+    "baseline_loading": 24.4,
+    "increased_load": 26.8,
+    "severe_exposure": 25.6,
+    "post_repair_arrest": 19.6
+  }
+}
