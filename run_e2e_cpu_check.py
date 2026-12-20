@@ -1,8 +1,10 @@
 """End-to-end CPU-only verification across MixerCSeg -> MedCausalX -> StructuralVCR -> StructuralPrognosis."""
 import json
 import sys
-import tempfile
 from pathlib import Path
+import tempfile
+
+from build_downstream_manifests import build_downstream_manifests
 
 ROOT = Path(__file__).resolve().parent
 
@@ -16,7 +18,7 @@ def _clear_research_modules():
 def main():
     # 1. MixerCSeg: analyze synthetic crack masks across 3 longitudinal timestamps + manifest export
     sys.path.insert(0, str(ROOT / 'MixerCSeg'))
-    from research.damage_analysis import analyze_damage, compute_physical_metrics
+    from research.damage_analysis import analyze_damage, analyze_damage_structural, compute_physical_metrics
     from research.manifest_export import build_medcausalx_manifest
     sys.path.pop(0)
     _clear_research_modules()
@@ -111,6 +113,20 @@ def main():
         manifest = build_medcausalx_manifest(img_dir, rep_dir)
         assert len(manifest) == 3
 
+        meta_path = tmp_path / 'metadata.json'
+        meta_path.write_text(json.dumps([
+            {
+                'image_id': f'beam_t{i}',
+                'asset_id': 'bridge-girder-01',
+                'region_id': 'web-zone-a',
+                'observed_at': ts,
+                'imaging_context': {'view_id': 'v1', 'protocol_id': 'p1', 'model_id': 'mixercseg-v1'},
+            }
+            for i, ts in enumerate(timestamps)
+        ]), encoding='utf-8')
+        vcr_cases, prog_cases = build_downstream_manifests(rep_dir, meta_path)
+        assert len(vcr_cases) == 2 and len(prog_cases) == 1
+
     vcr_out = verify_hypotheses(inspections[-2], inspections[-1], tolerance_pp=0.5)
     assert vcr_out['temporal_assessment']['scenarios'][1]['status'] == 'consistent'
     assert vcr_out['hypotheses'][0]['mechanics_assessment']['overall_consistency'] == 'consistent'
@@ -121,9 +137,71 @@ def main():
     assert prog_out['physics_forecast']['status'] == 'baseline_estimate'
     assert len(prog_out['scenarios']['scenarios']) == 4
 
+    # 5. Stage-2 RCSW mixed flexural + diagonal shear integration check (FEMA 306 + Crack-to-Graph + Reasoning)
+    rcsw_mask = [[0.0] * 64 for _ in range(64)]
+    for x in range(8, 56):
+        rcsw_mask[52][x] = 1.0
+        rcsw_mask[53][x] = 1.0
+    for k in range(10, 46):
+        rcsw_mask[k][k] = 1.0
+        rcsw_mask[k][k + 1] = 1.0
+    rcsw_struct = analyze_damage_structural(rcsw_mask, threshold=0.5, physical_scale_mm_per_pixel=0.5, member_axis_deg=90.0)
+    assert rcsw_struct['crack_profile']['dominant_crack_type'] == 'mixed_flexural_shear'
+    rcsw_report = {
+        'image_id': 'rcsw_stage2_test',
+        'score_representation': 'per_image_max_scaled_uint8',
+        'damage': rcsw_struct['damage'],
+        'physical_scale_mm_per_pixel': 0.5,
+        'loading_conditions': {'cyclic_drift_pct': 1.2},
+        'material_properties': {'fc_mpa': 38.0, 'rho_v_pct': 0.39, 'rho_h_pct': 0.31},
+        'inspection_history': None,
+        'crack_profile': rcsw_struct['crack_profile'],
+        'width_metrics': rcsw_struct['width_metrics'],
+        'graph_features': rcsw_struct['graph_features'],
+        'multifractal_features': rcsw_struct['multifractal_features'],
+        'stiffness_proxy': {'lambda_k': 0.58},
+    }
+    validate_report(rcsw_report)
+    rcsw_prompt = build_prompt(rcsw_report, ablation='metrics_and_prompt')
+    assert 'FEMA 306 / ASCE 41-23' in rcsw_prompt and 'mixed_flexural_shear' in rcsw_prompt
+    rcsw_vlm_json = json.dumps({
+        'localization': 'Base horizontal cracks and diagonal web cracks.',
+        'characterization': 'Mixed flexural and diagonal shear cracking on Stage-2 RCSW.',
+        'hypotheses': [{
+            'mechanism': 'shear',
+            'supporting_evidence': 'Diagonal shear fraction >= 0.25 with crack width within RC1B limit.',
+            'conflicting_evidence': 'Flexural base cracking also present.',
+            'required_evidence': 'Reinforcement detailing and full hysteresis history.',
+        }],
+        'verification': 'Cyclic crack closure may understate width; graph topology remains informative.',
+        'conclusion': 'Consistent with mixed flexural-shear Stage-2 RCSW damage; expert review required.',
+    })
+    rcsw_parsed = parse_response(rcsw_vlm_json)
+    rcsw_insp = {
+        'asset_id': 'rcsw-wall-01',
+        'region_id': 'web-base-zone',
+        'observed_at': '2026-01-21T12:00:00Z',
+        'damage_report': rcsw_report,
+        'imaging_context': {'view_id': 'v1', 'protocol_id': 'p1', 'model_id': 'mixercseg-v1'},
+        'structural_context': {'member_axis_deg': 90.0},
+        'diagnosis': {
+            'image_id': 'rcsw_stage2_test',
+            'schema_valid': True,
+            'raw_response': rcsw_vlm_json,
+            'response': rcsw_parsed,
+        },
+    }
+    rcsw_prev = dict(rcsw_insp, observed_at='2026-01-11T12:00:00Z')
+    rcsw_vcr = verify_hypotheses(rcsw_prev, rcsw_insp, tolerance_pp=0.5)
+    assert rcsw_vcr['hypotheses'][0]['mechanics_assessment']['fema306_width_check']['status'] == 'consistent'
+    assert rcsw_vcr['hypotheses'][0]['mechanics_assessment']['stiffness_check']['status'] == 'consistent'
+    assert rcsw_vcr['hypotheses'][0]['mechanics_assessment']['fracture_check']['status'] == 'insufficient_data'
+
     print(json.dumps({
         'e2e_status': 'PASS',
         'vcr_consistency': vcr_out['hypotheses'][0]['mechanics_assessment']['overall_consistency'],
+        'rcsw_dominant_crack_type': rcsw_struct['crack_profile']['dominant_crack_type'],
+        'rcsw_fema306_width_status': rcsw_vcr['hypotheses'][0]['mechanics_assessment']['fema306_width_check']['status'],
         'ols_forecast_pp': round(prog_out['forecast']['prediction'], 4),
         'physics_forecast_pp': round(prog_out['physics_forecast']['prediction'], 4),
         'scenarios': {s['scenario']: round(s['projected_coverage_pp'], 4) for s in prog_out['scenarios']['scenarios']},

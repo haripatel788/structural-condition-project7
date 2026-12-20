@@ -1,6 +1,7 @@
 """Run reproducible CPU benchmarks across Project 7 modules and render PNG charts."""
 import json
 import sys
+import unittest
 from pathlib import Path
 import cv2
 import numpy as np
@@ -48,6 +49,23 @@ def make_inspection(day_iso, coverage_pp, angle=45.0, nde=None, structural=None)
     }
 
 
+def _count_repo_tests(repo_name):
+    repo_dir = ROOT / repo_name
+    for name in list(sys.modules):
+        if name == 'research' or name.startswith('research.') or name.startswith('test_'):
+            del sys.modules[name]
+    sys.path.insert(0, str(repo_dir))
+    try:
+        loader = unittest.TestLoader()
+        suite = loader.discover(str(repo_dir / 'tests'))
+        return suite.countTestCases()
+    finally:
+        sys.path.pop(0)
+        for name in list(sys.modules):
+            if name == 'research' or name.startswith('research.') or name.startswith('test_'):
+                del sys.modules[name]
+
+
 def run_benchmarks():
     _clear_research()
     sys.path.insert(0, str(ROOT / 'StructuralPrognosis'))
@@ -82,13 +100,15 @@ def run_benchmarks():
             'physics_mae_pp': round(ev['physics_mae_pp'], 4),
         }
 
+    cpu_tests = {
+        repo: {'nov30': nov30, 'current': _count_repo_tests(repo)}
+        for repo, nov30 in (('MixerCSeg', 8), ('MedCausalX', 44),
+                            ('StructuralVCR', 45), ('StructuralPrognosis', 29))
+    }
+
     summary = {
-        'cpu_tests': {
-            'MixerCSeg': {'nov30': 8, 'dec06': 11},
-            'MedCausalX': {'nov30': 44, 'dec06': 46},
-            'StructuralVCR': {'nov30': 45, 'dec06': 53},
-            'StructuralPrognosis': {'nov30': 29, 'dec06': 35},
-        },
+        'cpu_tests': cpu_tests,
+        'total_cpu_tests': sum(v['current'] for v in cpu_tests.values()),
         'prognosis_mae_pp': mae_table,
         'accelerating_scenarios_day15': {
             s['scenario']: round(s['projected_coverage_pp'], 2)
@@ -105,15 +125,17 @@ def _canvas(w=1400, h=800):
 
 
 def draw_test_coverage_chart(summary):
+    total_nov30 = sum(v['nov30'] for v in summary['cpu_tests'].values())
+    total_cur = summary['total_cpu_tests']
     img = _canvas()
-    cv2.putText(img, 'CPU Unit & Integration Test Coverage (11/30 vs 12/06)', (70, 70),
+    cv2.putText(img, 'CPU Unit & Integration Test Coverage (11/30 vs Current)', (70, 70),
                 cv2.FONT_HERSHEY_SIMPLEX, 1.15, (30, 30, 30), 3, cv2.LINE_AA)
-    cv2.putText(img, 'Total: 126 -> 145 passing CPU tests (+19 new tests)', (70, 115),
+    cv2.putText(img, f'Total: {total_nov30} -> {total_cur} passing CPU tests (+{total_cur - total_nov30} new tests)', (70, 115),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.75, (90, 90, 90), 2, cv2.LINE_AA)
 
     repos = ['MixerCSeg', 'MedCausalX', 'StructuralVCR', 'StructuralPrognosis']
     x0, y0, chart_w, chart_h = 120, 680, 1160, 480
-    max_val = 60
+    max_val = max(60, max(v['current'] for v in summary['cpu_tests'].values()) + 5)
     cv2.line(img, (x0, y0), (x0 + chart_w, y0), (60, 60, 60), 2)
     cv2.line(img, (x0, y0), (x0, y0 - chart_h), (60, 60, 60), 2)
 
@@ -126,7 +148,7 @@ def draw_test_coverage_chart(summary):
     bar_w = 80
     for i, repo in enumerate(repos):
         v1 = summary['cpu_tests'][repo]['nov30']
-        v2 = summary['cpu_tests'][repo]['dec06']
+        v2 = summary['cpu_tests'][repo]['current']
         cx = x0 + i * group_w + group_w // 2
         h1 = int(chart_h * v1 / max_val)
         h2 = int(chart_h * v2 / max_val)
@@ -137,9 +159,9 @@ def draw_test_coverage_chart(summary):
         cv2.putText(img, repo, (cx - 90, y0 + 45), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (30, 30, 30), 2)
 
     cv2.rectangle(img, (980, 145), (1010, 175), (160, 175, 195), -1)
-    cv2.putText(img, '11/30 Meeting (126)', (1025, 170), cv2.FONT_HERSHEY_SIMPLEX, 0.68, (50, 50, 50), 2)
+    cv2.putText(img, f'11/30 Meeting ({total_nov30})', (1025, 170), cv2.FONT_HERSHEY_SIMPLEX, 0.68, (50, 50, 50), 2)
     cv2.rectangle(img, (980, 190), (1010, 220), (45, 110, 200), -1)
-    cv2.putText(img, '12/06 Current (145)', (1025, 215), cv2.FONT_HERSHEY_SIMPLEX, 0.68, (50, 50, 50), 2)
+    cv2.putText(img, f'Current ({total_cur})', (1025, 215), cv2.FONT_HERSHEY_SIMPLEX, 0.68, (50, 50, 50), 2)
     cv2.imwrite(str(RESULTS_DIR / 'chart_test_coverage.png'), img)
 
 

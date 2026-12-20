@@ -2,21 +2,22 @@
   "cpu_tests": {
     "MixerCSeg": {
       "nov30": 8,
-      "dec06": 11
+      "current": 23
     },
     "MedCausalX": {
       "nov30": 44,
-      "dec06": 46
+      "current": 54
     },
     "StructuralVCR": {
       "nov30": 45,
-      "dec06": 53
+      "current": 62
     },
     "StructuralPrognosis": {
       "nov30": 29,
-      "dec06": 35
+      "current": 41
     }
   },
+  "total_cpu_tests": 180,
   "prognosis_mae_pp": {
     "Linear": {
       "persistence_mae_pp": 4.0,

@@ -26,13 +26,13 @@ python3 -B run_e2e_cpu_check.py
 
 ---
 
-## Step 2: Run `MixerCSeg` (GPU — Crack Segmentation)
-Activate your lab CUDA Python environment, then run a **5-image smoke test** first:
+## Step 2: Run `MixerCSeg` (GPU — Crack Segmentation & Topology)
+Activate your lab CUDA Python environment, then run a **5-image smoke test** first (optionally pass `SCALE_MM_PX` and `MEMBER_AXIS_DEG` to calibrate physical crack widths and wall vs. beam axes):
 ```bash
 cd MixerCSeg
-PYTHON=python bash run_research.sh /path/to/CrackMap /path/to/checkpoint.pth ./results/smoke_test cuda:0 5
+SCALE_MM_PX=0.5 MEMBER_AXIS_DEG=90.0 PYTHON=python bash run_research.sh /path/to/CrackMap /path/to/checkpoint.pth ./results/smoke_test cuda:0 5
 ```
-- Inspect `./results/smoke_test/*_pre.png`, `*_lab.png`, and `damage_reports/*.json`.
+- Inspect `./results/smoke_test/*_pre.png`, `*_lab.png`, and `damage_reports/*.json` (which now include `crack_profile`, `width_metrics`, `graph_features`, and `multifractal_features`).
 - If the smoke test succeeds, run the full split into a **new** output directory by omitting `5`.
 
 ---
@@ -62,9 +62,18 @@ For paper ablations on the same held-out cases, also run `--ablation image_only`
 
 ---
 
-## Step 4: Run `StructuralVCR` & `StructuralPrognosis` (CPU)
-Once you have `MixerCSeg` reports + `MedCausalX` outputs (and any longitudinal timestamps, `imaging_context`, `structural_context`, or `nde_measurements`):
+## Step 4: Build Downstream Manifests & Run `StructuralVCR` / `StructuralPrognosis` (CPU)
+Merge `MixerCSeg` `damage_reports/`, `MedCausalX` `results.jsonl`, and an asset/timestamp metadata JSON (`[{"image_id", "asset_id", "region_id", "observed_at", ...}]`) using `build_downstream_manifests.py`:
+```bash
+python3 build_downstream_manifests.py \
+  --reports-dir MixerCSeg/results/smoke_test/damage_reports \
+  --results-jsonl MedCausalX/results/smoke_test/results.jsonl \
+  --metadata /path/to/inspection_metadata.json \
+  --vcr-out StructuralVCR/vcr_manifest.json \
+  --prognosis-out StructuralPrognosis/prognosis_manifest.json
+```
 
+Then run verification and prognosis:
 - **Verification (`StructuralVCR`)**:
   ```bash
   cd StructuralVCR
